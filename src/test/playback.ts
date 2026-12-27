@@ -1,10 +1,17 @@
 import { act } from '@testing-library/react'
 import { onTestFinished, vi } from 'vitest'
 
+/** `HTMLMediaElement.HAVE_ENOUGH_DATA`. */
+const LOADED = 4
+
 /**
  * Gives jsdom what it lacks to play clips, until the test ends: a `<video>`
- * that plays and pauses, and an `IntersectionObserver` the test drives. Clips
- * are out of view until `show` brings them in.
+ * that plays, pauses, seeks and draws frames, and an `IntersectionObserver`
+ * the test drives. Clips are out of view until `show` brings them in, and have
+ * no data until `load` gives it to them.
+ *
+ * Like Safari, a clip told to play while it seeks, or with a start time in its
+ * URL, says it plays but draws nothing until its `src` is set again.
  */
 export function stubPlayback() {
   const observed = new Map<Element, (visible: boolean) => void>()
@@ -39,18 +46,76 @@ export function stubPlayback() {
   vi.stubGlobal('cancelIdleCallback', () => undefined)
 
   const playing = new WeakSet<HTMLMediaElement>()
+  const loaded = new WeakSet<HTMLMediaElement>()
+  const seeking = new WeakSet<HTMLMediaElement>()
+  const frozen = new WeakSet<HTMLMediaElement>()
+  const times = new WeakMap<HTMLMediaElement, number>()
+  const frames = new Map<number, [HTMLVideoElement, () => void]>()
+  let frameId = 0
+  let freezesLeft = 0
   const media = window.HTMLMediaElement.prototype
+  const setSrc = Object.getOwnPropertyDescriptor(media, 'src')?.set
+  Object.assign(window.HTMLVideoElement.prototype, {
+    cancelVideoFrameCallback: (id: number) => frames.delete(id),
+    requestVideoFrameCallback(this: HTMLVideoElement, callback: () => void) {
+      frameId += 1
+      frames.set(frameId, [this, callback])
+      return frameId
+    },
+  })
   const spies = [
     vi.spyOn(media, 'paused', 'get').mockImplementation(function paused(
       this: HTMLMediaElement,
     ) {
       return !playing.has(this)
     }),
+    vi.spyOn(media, 'readyState', 'get').mockImplementation(function ready(
+      this: HTMLMediaElement,
+    ) {
+      return loaded.has(this) ? LOADED : 0
+    }),
+    vi.spyOn(media, 'seeking', 'get').mockImplementation(function isSeeking(
+      this: HTMLMediaElement,
+    ) {
+      return seeking.has(this)
+    }),
+    vi.spyOn(media, 'currentTime', 'get').mockImplementation(function time(
+      this: HTMLMediaElement,
+    ) {
+      return times.get(this) ?? 0
+    }),
+    vi.spyOn(media, 'currentTime', 'set').mockImplementation(function seek(
+      this: HTMLMediaElement,
+      time: number,
+    ) {
+      times.set(this, time)
+      seeking.add(this)
+    }),
+    // Starts the element over, without a pause event.
+    vi.spyOn(media, 'src', 'set').mockImplementation(function reset(
+      this: HTMLMediaElement,
+      url: string,
+    ) {
+      for (const state of [playing, loaded, seeking, frozen]) {
+        state.delete(this)
+      }
+      times.delete(this)
+      setSrc?.call(this, url)
+    }),
     vi.spyOn(media, 'play').mockImplementation(function play(
       this: HTMLMediaElement,
     ) {
-      playing.add(this)
-      this.dispatchEvent(new Event('play'))
+      if (freezesLeft > 0) {
+        freezesLeft -= 1
+        frozen.add(this)
+      }
+      if (seeking.has(this) || this.src.includes('#')) {
+        frozen.add(this)
+      }
+      if (!playing.has(this)) {
+        playing.add(this)
+        this.dispatchEvent(new Event('play'))
+      }
       return Promise.resolve()
     }),
     vi.spyOn(media, 'pause').mockImplementation(function pause(
@@ -66,8 +131,39 @@ export function stubPlayback() {
     for (const spy of spies) {
       spy.mockRestore()
     }
+    for (const name of ['cancel', 'request']) {
+      Reflect.deleteProperty(
+        window.HTMLVideoElement.prototype,
+        `${name}VideoFrameCallback`,
+      )
+    }
   })
   return {
+    /** Draws a clip's next frame, if it has one to draw. */
+    draw: (clip: HTMLVideoElement) => {
+      if (clip.paused || !loaded.has(clip) || frozen.has(clip)) {
+        return false
+      }
+      for (const [id, [video, callback]] of [...frames]) {
+        if (video === clip) {
+          frames.delete(id)
+          callback()
+        }
+      }
+      return true
+    },
+    /** Freezes clips the next `count` times they are told to play. */
+    freeze: (count: number) => {
+      freezesLeft = count
+    },
+    /** Gives a clip its data. */
+    load: (clip: HTMLVideoElement) =>
+      act(() => {
+        loaded.add(clip)
+        clip.dispatchEvent(new Event('loadedmetadata'))
+      }),
+    /** Ends a clip's seek. */
+    seeked: (clip: HTMLVideoElement) => seeking.delete(clip),
     /** Brings a clip into view, or takes it out. */
     show: (clip: Element, visible = true) =>
       act(() => observed.get(clip)?.(visible)),

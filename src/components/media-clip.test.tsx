@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MediaClip } from '@/components/media-clip'
 import type { ItemFile } from '@/lib/items/model'
 import { elementOf } from '@/test/dom'
@@ -14,16 +14,55 @@ const clip: ItemFile = {
   url: '/media/k/clip',
   width: 960,
 }
+const LABELED = { label: 'Walkthrough' }
 const theClip = () =>
   elementOf(HTMLVideoElement, document.querySelector('video'))
 const toggle = (action: 'Pause' | 'Play') =>
   screen.getByRole('button', { name: `${action} Walkthrough` })
 const playIcon = () => document.querySelector('svg')
 
+let draw: ReturnType<typeof stubPlayback>['draw']
+let freeze: ReturnType<typeof stubPlayback>['freeze']
+let load: ReturnType<typeof stubPlayback>['load']
+let seeked: ReturnType<typeof stubPlayback>['seeked']
 let show: ReturnType<typeof stubPlayback>['show']
 beforeEach(() => {
-  ;({ show } = stubPlayback())
+  ;({ draw, freeze, load, seeked, show } = stubPlayback())
 })
+
+/** Lets time pass for the clip; `loads: false` keeps it without data. */
+function pass(seconds: number, { loads = true } = {}) {
+  for (let step = 0; step < seconds * 4; step += 1) {
+    if (loads && theClip().readyState === 0) {
+      load(theClip())
+    }
+    draw(theClip())
+    act(() => vi.advanceTimersByTime(250))
+  }
+}
+
+/** Renders the clip in view, with time in the test's hands. */
+async function renderInView(props: { label?: string } = LABELED) {
+  await renderWithRouter(<MediaClip clip={clip} {...props} />)
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  show(theClip())
+}
+
+const starts = () =>
+  vi.mocked(window.HTMLMediaElement.prototype.play).mock.calls.length
+
+function hidePage() {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  onTestFinished(() => hidden.mockRestore())
+  fireEvent(document, new Event('visibilitychange'))
+  return () => {
+    hidden.mockRestore()
+    fireEvent(document, new Event('visibilitychange'))
+  }
+}
 
 const reduceMotion = (reducedMotion: boolean) =>
   act(() => setViewport(DESKTOP_WIDTH, { reducedMotion }))
@@ -112,15 +151,6 @@ it('does not start once the viewer pauses it before it loads', async () => {
   show(theClip())
   expect(theClip().paused).toBe(true)
   expect(theClip().preload).toBe('metadata')
-  fireEvent.click(toggle('Play'))
-  expect(theClip().paused).toBe(false)
-})
-
-it('offers to play again when something else pauses it', async () => {
-  await render()
-  show(theClip())
-  act(() => theClip().pause())
-  expect(playIcon()).toBeTruthy()
   fireEvent.click(toggle('Play'))
   expect(theClip().paused).toBe(false)
 })
@@ -220,4 +250,197 @@ it('shows its first frame where the browser refuses to play it, until a tap', as
   fireEvent.click(toggle('Play'))
   expect(theClip().paused).toBe(false)
   expect(playIcon()).toBeNull()
+})
+
+it('starts on its own with no start time to seek to', async () => {
+  await render()
+  show(theClip())
+  load(theClip())
+  expect(theClip().getAttribute('src')).toBe('/media/k/clip')
+  expect(theClip().seeking).toBe(false)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('seeks to its first frame while it waits, which Safari needs to show it', async () => {
+  setViewport(DESKTOP_WIDTH, { reducedMotion: true })
+  await render()
+  show(theClip())
+  // Asked for earlier, it would become a start time.
+  expect(theClip().currentTime).toBe(0)
+  load(theClip())
+  expect(theClip().currentTime).toBe(0.001)
+  expect(theClip().paused).toBe(true)
+})
+
+it('shows its first frame when it had its data before it had to wait', async () => {
+  await render()
+  show(theClip())
+  show(theClip(), false)
+  load(theClip())
+  expect(theClip().currentTime).toBe(0)
+  reduceMotion(true)
+  show(theClip())
+  expect(theClip().currentTime).toBe(0.001)
+})
+
+it('plays at once on a tap, also in the middle of that seek', async () => {
+  setViewport(DESKTOP_WIDTH, { reducedMotion: true })
+  await render()
+  show(theClip())
+  load(theClip())
+  expect(theClip().seeking).toBe(true)
+  // No wait in between: the browser may refuse to play after one.
+  fireEvent.click(toggle('Play'))
+  expect(theClip().paused).toBe(false)
+  load(theClip())
+  expect(draw(theClip())).toBe(true)
+})
+
+it('keeps the frame on screen when a tap comes after that seek', async () => {
+  setViewport(DESKTOP_WIDTH, { reducedMotion: true })
+  await render()
+  show(theClip())
+  load(theClip())
+  seeked(theClip())
+  fireEvent.click(toggle('Play'))
+  expect(theClip().readyState).toBeGreaterThan(0)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('plays without a freeze when reduced motion turns off during that seek', async () => {
+  await render()
+  show(theClip())
+  load(theClip())
+  theClip().currentTime = 1
+  seeked(theClip())
+  reduceMotion(true)
+  expect(theClip().seeking).toBe(true)
+  reduceMotion(false)
+  load(theClip())
+  expect(theClip().paused).toBe(false)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('recovers on its own when it says it plays but draws nothing', async () => {
+  freeze(1)
+  await renderInView()
+  pass(5)
+  expect(draw(theClip())).toBe(true)
+  expect(theClip().paused).toBe(false)
+  expect(theClip().getAttribute('src')).toBe('/media/k/clip')
+  expect(playIcon()).toBeNull()
+})
+
+it('recovers from a freeze in the middle too, without a label', async () => {
+  await renderInView({})
+  pass(3)
+  freeze(1)
+  // As if the browser had stopped drawing: it still says it plays.
+  theClip().play()
+  pass(5)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('shows the play icon when it cannot recover, and plays on a tap', async () => {
+  freeze(Number.POSITIVE_INFINITY)
+  await renderInView()
+  pass(20)
+  expect(theClip().paused).toBe(true)
+  expect(playIcon()).toBeTruthy()
+  const tries = starts()
+  pass(60)
+  expect(starts()).toBe(tries)
+  freeze(0)
+  fireEvent.click(toggle('Play'))
+  pass(5)
+  expect(draw(theClip())).toBe(true)
+  expect(playIcon()).toBeNull()
+  // The tap was enough.
+  expect(starts()).toBe(tries + 1)
+})
+
+it('tries again when it comes back into view after it could not recover', async () => {
+  freeze(Number.POSITIVE_INFINITY)
+  await renderInView({})
+  pass(20)
+  expect(theClip().paused).toBe(true)
+  freeze(0)
+  show(theClip(), false)
+  show(theClip())
+  pass(1)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('takes no clip that plays, loads, or is out of sight for a frozen one', async () => {
+  await renderInView()
+  pass(30, { loads: false })
+  expect(starts()).toBe(1)
+  pass(30)
+  expect(starts()).toBe(1)
+  const showPage = hidePage()
+  // Browsers draw nothing for a page nobody sees.
+  act(() => vi.advanceTimersByTime(60_000))
+  showPage()
+  pass(5)
+  expect(starts()).toBe(1)
+  show(theClip(), false)
+  pass(30)
+  expect(theClip().paused).toBe(true)
+  expect(starts()).toBe(1)
+})
+
+it('plays on where the browser cannot tell which frames it draws', async () => {
+  Reflect.deleteProperty(
+    window.HTMLVideoElement.prototype,
+    'requestVideoFrameCallback',
+  )
+  await renderInView()
+  pass(30)
+  expect(theClip().paused).toBe(false)
+  expect(starts()).toBe(1)
+})
+
+it('plays again when the browser pauses it', async () => {
+  await renderInView()
+  for (let time = 0; time < 5; time += 1) {
+    pass(15)
+    act(() => theClip().pause())
+    expect(theClip().paused).toBe(false)
+    expect(playIcon()).toBeNull()
+  }
+})
+
+it('plays again after the browser pauses it, also with reduced motion once the viewer started it', async () => {
+  setViewport(DESKTOP_WIDTH, { reducedMotion: true })
+  await renderInView()
+  fireEvent.click(toggle('Play'))
+  act(() => theClip().pause())
+  expect(theClip().paused).toBe(false)
+  const showPage = hidePage()
+  act(() => theClip().pause())
+  expect(theClip().paused).toBe(true)
+  showPage()
+  expect(theClip().paused).toBe(false)
+})
+
+it('does not fight a browser that keeps pausing it, and plays on a tap', async () => {
+  await renderInView()
+  for (let time = 0; time < 10; time += 1) {
+    act(() => theClip().pause())
+  }
+  expect(theClip().paused).toBe(true)
+  expect(starts()).toBeLessThan(5)
+  expect(playIcon()).toBeTruthy()
+  fireEvent.click(toggle('Play'))
+  expect(theClip().paused).toBe(false)
+  expect(playIcon()).toBeNull()
+})
+
+it('stays paused in the background once the viewer pauses it', async () => {
+  await render()
+  show(theClip())
+  fireEvent.click(toggle('Pause'))
+  hidePage()()
+  expect(theClip().paused).toBe(true)
+  expect(playIcon()).toBeTruthy()
 })
