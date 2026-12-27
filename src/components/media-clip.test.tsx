@@ -444,3 +444,18 @@ it('stays paused in the background once the viewer pauses it', async () => {
   expect(theClip().paused).toBe(true)
   expect(playIcon()).toBeTruthy()
 })
+
+it('keeps its play icon when the viewer pauses it as it starts', async () => {
+  await render()
+  show(theClip())
+  fireEvent.click(toggle('Pause'))
+  // Browsers tell that it started a moment later.
+  fireEvent.play(theClip())
+  expect(playIcon()).toBeTruthy()
+})
+
+it('shows its play icon as soon as the viewer pauses it, before it is in view', async () => {
+  await render()
+  fireEvent.click(toggle('Pause'))
+  expect(playIcon()).toBeTruthy()
+})
