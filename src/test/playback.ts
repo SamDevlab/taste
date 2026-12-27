@@ -11,7 +11,8 @@ const LOADED = 4
  * no data until `load` gives it to them.
  *
  * Like Safari, a clip told to play while it seeks, or with a start time in its
- * URL, says it plays but draws nothing until its `src` is set again.
+ * URL, says it plays but draws nothing until it loads again. Setting the `src`
+ * it already has is not enough: only `load()` is sure to do it.
  */
 export function stubPlayback() {
   const observed = new Map<Element, (visible: boolean) => void>()
@@ -63,6 +64,13 @@ export function stubPlayback() {
       return frameId
     },
   })
+  /** Starts a clip over, without a pause event. */
+  function reset(clip: HTMLMediaElement) {
+    for (const state of [playing, loaded, seeking, frozen]) {
+      state.delete(clip)
+    }
+    times.delete(clip)
+  }
   const spies = [
     vi.spyOn(media, 'paused', 'get').mockImplementation(function paused(
       this: HTMLMediaElement,
@@ -91,16 +99,19 @@ export function stubPlayback() {
       times.set(this, time)
       seeking.add(this)
     }),
-    // Starts the element over, without a pause event.
-    vi.spyOn(media, 'src', 'set').mockImplementation(function reset(
+    vi.spyOn(media, 'src', 'set').mockImplementation(function changeSrc(
       this: HTMLMediaElement,
       url: string,
     ) {
-      for (const state of [playing, loaded, seeking, frozen]) {
-        state.delete(this)
+      if (this.getAttribute('src') !== url) {
+        reset(this)
       }
-      times.delete(this)
       setSrc?.call(this, url)
+    }),
+    vi.spyOn(media, 'load').mockImplementation(function reload(
+      this: HTMLMediaElement,
+    ) {
+      reset(this)
     }),
     vi.spyOn(media, 'play').mockImplementation(function play(
       this: HTMLMediaElement,

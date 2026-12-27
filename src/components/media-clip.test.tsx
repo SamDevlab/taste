@@ -331,6 +331,24 @@ it('recovers on its own when it says it plays but draws nothing', async () => {
   expect(playIcon()).toBeNull()
 })
 
+it('takes no pause event of its own fresh start for one of the browser', async () => {
+  freeze(Number.POSITIVE_INFINITY)
+  await renderInView()
+  pass(3.5)
+  expect(starts()).toBe(2)
+  // Browsers tell about a pause a moment later, when it plays again.
+  fireEvent.pause(theClip())
+  expect(starts()).toBe(2)
+  expect(theClip().paused).toBe(false)
+  pass(20)
+  const tries = starts()
+  // The first start and two retries: that event used up none of them.
+  expect(tries).toBe(3)
+  fireEvent.pause(theClip())
+  expect(starts()).toBe(tries)
+  expect(playIcon()).toBeTruthy()
+})
+
 it('recovers from a freeze in the middle too, without a label', async () => {
   await renderInView({})
   pass(3)

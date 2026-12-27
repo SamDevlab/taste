@@ -96,7 +96,9 @@ function playInView(
   /** Takes the clip back to its start as new: no seek, no freeze, paused. */
   function startOver() {
     video.src = url
-    // A new `src` should do it, but `play` and `waitForViewer` count on it.
+    // It has that `src` already, so setting it may not load the clip again.
+    video.load()
+    // Loading should pause it, but `play` and `waitForViewer` count on it.
     video.pause()
   }
 
