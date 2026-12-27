@@ -35,6 +35,9 @@ export const wideClip: Media = {
   width: 1280,
 }
 
+// On its own, a clip as wide as the phone or wider overflows its page (#256).
+export const loop = { ...wideClip, height: 180, width: 320 }
+
 interface Arrange {
   app: WebApp
   ownedPaths: string[]

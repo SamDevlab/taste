@@ -4,6 +4,7 @@ import { expect } from 'e2e'
 import { waitForHydration } from './support/hydration'
 import {
   clipState,
+  loop,
   seedGallery,
   selected,
   swipeLeft,
@@ -12,8 +13,6 @@ import {
 } from './support/item-gallery'
 import { ownedInboxWriterTest, ownedTest } from './support/owned'
 
-// On its own, a clip as wide as the phone or wider overflows its page (#256).
-const loop = { ...wideClip, height: 180, width: 320 }
 const loops = [wideClip, wideClip, wideClip] as const
 
 const pageVideo = 'main video'
