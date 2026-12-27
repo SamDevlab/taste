@@ -1,21 +1,20 @@
-import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { Browser, WebApp } from '@e2e-dev/web'
+import type { Browser } from '@e2e-dev/web'
 import { describe } from '@e2e-dev/web'
 import type { Locator } from 'e2e'
 import { expect } from 'e2e'
 import { waitForHydration } from './support/hydration'
+import type { Media } from './support/item-gallery'
+import {
+  clipState,
+  seedGallery,
+  selected,
+  swipeLeft,
+  tallClip,
+  verifyPlayback,
+} from './support/item-gallery'
 import { executeLocalSql } from './support/local-sql'
 import { ownedInboxWriterTest, ownedTest } from './support/owned'
-import type { SeedItem } from './support/seed-items'
-import { seedItems } from './support/seed-items'
-
-interface Media {
-  bytes: Uint8Array
-  height: number
-  type: string
-  width: number
-}
 
 const still = (color: string): Media => ({
   bytes: new TextEncoder().encode(
@@ -29,17 +28,7 @@ const still = (color: string): Media => ({
 const firstImage = still('#1e4550')
 const lastImage = still('#50356a')
 
-// Original synthetic fixtures. The clip is taller than 2:3, and both files
-// change color halfway through their loop.
-const tallClip: Media = {
-  bytes: Buffer.from(
-    'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM6bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAABdwAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmR0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAABdwAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAwAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAXcAAAAAAABAAAAAAHcbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAYABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABh21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUdzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAMABIAAAASAAAAAAAAAABFUxhdmM2My4yNC4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraXsBEAAADAAQAAAMAIDxImoABAARozg/IAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAADlUAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAYAABAAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAYAAAABAAAALHN0c3oAAAAAAAAAAAAAAAYAAAJvAAAACgAAAAoAAAAZAAAACgAAAAoAAAAUc3RjbwAAAAAAAAABAAADagAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjMuMTYuMTAwAAAACGZyZWUAAAK4bWRhdAAAAlMGBf//T9xF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjUgcjMyMjIgYjM1NjA1YSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjUgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0wIHJlZj0xIGRlYmxvY2s9MDowOjAgYW5hbHlzZT0wOjAgbWU9ZGlhIHN1Ym1lPTAgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTAgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9MCB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49NCBzY2VuZWN1dD0wIGludHJhX3JlZnJlc2g9MCByYz1jcmYgbWJ0cmVlPTAgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MACAAAAAFGWIhDoRigACHHHAAECyOAAIE9deAAAABkGaIBCiQAAAAAZBmkAQokAAAAAVQZpgPqNxQABPejgACJDHAAEO7P5/AAAABkGagBCiQAAAAAZBmqAQokA=',
-    'base64',
-  ),
-  height: 48,
-  type: 'video/mp4',
-  width: 16,
-}
+// Changes color halfway through its loop.
 const animatedGif: Media = {
   bytes: Buffer.from(
     'R0lGODlhYABAAIEAAP///+aKNAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQALgAAACwAAAAAYABAAAAIzwADCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypy5EoDNmwBoisTJE6fOjj2D2vyZUajRoUQpHl2aVOLSp00hPmUateFUqFUVXp2aNeFWrF0NfqUaluBYsGUDnCWbdu3RtAPdGoUrUK5Qumrt9sSrdy/fvkj/AsZbF3BOwnn1Io5rdzFjuY4fn41sdjLlglsvI+SqWavfzqBDix5NurTp06hTq17NurXr17Bjy55NuzbogAAh+QQBLgACACwAAAAAYABAAIH///85X7IAAAAAAAAIzwADCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJcyOAmzgB1AyZs2fOnRx9Cr0JFOPQo0SLTkTKVGlEplCdPoTaVCpDqlGtJsRKVStCrlm9FgRbVexAsmHNoi2rdu1Rs2fdDoUrUO5cunaF0g2Q1+devn2T7g0sGC/hv3X7Io4rdzFjt44fk41McC1lg1wvf02r+aDezqBDix5NurTp06hTq17NurXr17Bjy55Nu7bKgAA7',
@@ -56,86 +45,6 @@ const description = 'A short description for the gallery.'
 const note = 'A note under the media.'
 const badgeText = /^1\/\d+$/u
 
-interface Arrange {
-  app: WebApp
-  ownedPaths: string[]
-}
-
-async function seedGallery(
-  { app, ownedPaths }: Arrange,
-  title: string,
-  media: readonly [Media, ...Media[]],
-  options: Pick<SeedItem, 'description' | 'note' | 'sourceUrl' | 'status'> = {},
-) {
-  const id = randomUUID()
-  const path = `/items/${id}`
-  const files = media.map((file, index) => ({
-    ...file,
-    key: `${id}-${index}`,
-  }))
-  const cover = files.find(file => file.type.startsWith('image/')) ?? files[0]
-  if (!cover) {
-    throw new Error('A gallery fixture needs a cover')
-  }
-  ownedPaths.push(path)
-  await seedItems(app, [
-    {
-      ...options,
-      id,
-      image: cover,
-      title,
-      type: options.sourceUrl ? 'link' : 'image',
-    },
-  ])
-  const rows = files.map(
-    ({ height, key, type, width }, position) =>
-      `('${key}', '${id}', ${position}, '${type}', ${width}, ${height})`,
-  )
-  await executeLocalSql(
-    app,
-    `DELETE FROM item_media WHERE item_id = '${id}';
-     INSERT INTO item_media (file_key, item_id, position, content_type, width, height)
-     VALUES ${rows.join(', ')};`,
-  )
-  await Promise.all(
-    files.map(async ({ bytes, key, type }) => {
-      const response = await fetch(
-        `${app.baseUrl}/cdn-cgi/local/explorer/api/r2/buckets/taste-images/objects/${key}`,
-        {
-          body: new Uint8Array(bytes),
-          headers: { 'content-type': type },
-          method: 'PUT',
-        },
-      )
-      expect(response.ok).toBe(true)
-      await response.body?.cancel()
-    }),
-  )
-  return { id, path, urls: files.map(file => `/media/${file.key}`) }
-}
-
-const clipState = (browser: Browser, selector: string) =>
-  browser.evaluate(query => {
-    const clip = document.querySelector<HTMLVideoElement>(query)
-    if (!clip) {
-      return null
-    }
-    const { height, width } = clip.getBoundingClientRect()
-    return {
-      controls: clip.controls,
-      crop: Math.round((height / width) * 100),
-      fit: getComputedStyle(clip).objectFit,
-      firstFrame: clip.readyState >= 2 && clip.currentTime <= 0.01,
-      inline: clip.playsInline,
-      loop: clip.loop,
-      muted: clip.muted,
-      paused: clip.paused,
-      playing: !clip.paused && clip.currentTime > 0.05,
-      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-      source: new URL(clip.currentSrc || clip.src).pathname,
-    }
-  }, selector)
-
 // Cards pause off screen, and items from parallel tests can push them below the
 // fold at any time, so bring the card back into view before every read.
 async function cardClipState(browser: Browser, path: string) {
@@ -147,60 +56,6 @@ async function cardClipState(browser: Browser, path: string) {
     return true
   }, selector)
   return clipState(browser, selector)
-}
-
-const verifyPlayback = (browser: Browser, selector: string) =>
-  expect
-    .poll(() => clipState(browser, selector))
-    .toMatchObject({
-      controls: true,
-      loop: true,
-      muted: true,
-      playing: true,
-    })
-
-const selected = (carousel: Locator, index: number) =>
-  expect(carousel.getByRole('button', `Show file ${index}`)).toHaveAttribute(
-    'aria-current',
-    'true',
-  )
-
-function swipeImageLeft(browser: Browser, selector: string) {
-  // The web engine's locator swipe sends a mouse wheel event. Send touch
-  // events to the cover to exercise the carousel's touch drag instead.
-  return browser.evaluate(query => {
-    const target = document.querySelector(query)
-    if (!target) {
-      throw new Error('Missing active slide image')
-    }
-    const { height, width, x, y } = target.getBoundingClientRect()
-    const steps = [
-      ['touchstart', 0],
-      ['touchmove', 0.12],
-      ['touchmove', 0.35],
-      ['touchmove', 0.62],
-      ['touchend', 0.62],
-    ] as const
-    for (const [type, fraction] of steps) {
-      const point = new Touch({
-        clientX: x + width * (0.82 - fraction),
-        clientY: y + height * 0.5,
-        identifier: 1,
-        target,
-      })
-      const touches = type === 'touchend' ? [] : [point]
-      target.dispatchEvent(
-        new TouchEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          changedTouches: [point],
-          targetTouches: touches,
-          touches,
-        }),
-      )
-    }
-    return true
-  }, selector)
 }
 
 async function expectAnimation(image: Locator) {
@@ -298,7 +153,7 @@ describe('Item galleries', { session: 'owner' }, () => {
 
   ownedTest(
     'keeps clips paused on their first frame with reduced motion',
-    async ({ app, browser, ownedPaths }) => {
+    async ({ app, browser, ownedPaths, screen }) => {
       const { path } = await seedGallery({ app, ownedPaths }, 'Still clip', [
         tallClip,
       ])
@@ -316,11 +171,17 @@ describe('Item galleries', { session: 'owner' }, () => {
       await expect
         .poll(() => clipState(browser, 'main video'))
         .toMatchObject({
-          controls: true,
+          controls: false,
           firstFrame: true,
           paused: true,
+          playIcon: true,
           reducedMotion: true,
         })
+
+      const play = screen.getByRole('button', 'Play Still clip')
+      await expect(play).toBeVisible()
+      await play.tap()
+      await verifyPlayback(browser, 'main video')
 
       await browser.emulateMedia({ reducedMotion: 'no-preference' })
       await expect
@@ -389,7 +250,7 @@ describe('Item galleries', { session: 'owner' }, () => {
       await waitForHydration(browser, 'main [aria-label="Files"]')
       const pageCarousel = screen.getByRole('region', 'Files')
       await expect(pageCarousel.getByRole('button', 'Next slide')).toBeEnabled()
-      await swipeImageLeft(browser, 'main [aria-label="1 of 3"] img')
+      await swipeLeft(browser, 'main [aria-label="1 of 3"] img')
 
       await selected(pageCarousel, 2)
       await verifyPlayback(browser, 'main video')
@@ -479,7 +340,7 @@ describe('Item galleries', { session: 'owner' }, () => {
       ).toBeVisible()
       await expect(browser.locator('main iframe, main video')).toHaveCount(0)
       const tabsBeforeSwipe = browser.tabs().length
-      await swipeImageLeft(browser, 'main [aria-label="1 of 2"] img')
+      await swipeLeft(browser, 'main [aria-label="1 of 2"] img')
       await selected(carousel, 2)
       expect(browser.tabs().length).toBe(tabsBeforeSwipe)
       await carousel.getByRole('button', 'Show file 1').tap()

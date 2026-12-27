@@ -74,6 +74,7 @@ describe('on a card', () => {
     expect(theCard().contains(player)).toBe(true)
     show(player)
     expect(player.paused).toBe(false)
+    expect(within(theCard()).queryByRole('button')).toBeNull()
     expect(within(theCard()).getByText('1/3')).toBeTruthy()
     expect(theCard().querySelector('img')).toBeNull()
   })
@@ -132,8 +133,10 @@ describe('in the detail', () => {
       poster.displayUrl,
       animation.url,
     ])
-    expect(theClip().controls).toBe(true)
-    expect(theClip().getAttribute('aria-label')).toBe('Poster study')
+    expect(theClip().controls).toBe(false)
+    expect(
+      screen.getByRole('button', { name: 'Pause Poster study' }),
+    ).toBeTruthy()
     expect(theClip().muted).toBe(true)
     expect(screen.getByText('Three looks at one poster.')).toBeTruthy()
     expect(screen.getByText('Mind the margins.')).toBeTruthy()
@@ -172,9 +175,56 @@ describe('in the detail', () => {
     expect(current()).toEqual(['2 of 3'])
     fireEvent.keyDown(dot(2), { key: 'ArrowLeft' })
     expect(current()).toEqual(['1 of 3'])
-    // On a clip the arrows are for its own controls.
-    fireEvent.keyDown(theClip(), { key: 'ArrowRight' })
+  })
+
+  it('keeps the arrows beside the dots, not over the files', async () => {
+    await renderWithRouter(<ItemDetail item={post} published />)
+    // jsdom has no layout: the e2e flow checks that nothing covers a clip.
+    const row = screen.getByRole('button', { name: 'Next slide' }).parentElement
+    expect(
+      [...(row?.querySelectorAll('button') ?? [])].map(
+        button => button.getAttribute('aria-label') ?? button.textContent,
+      ),
+    ).toEqual([
+      'Previous slide',
+      'Show file 1',
+      'Show file 2',
+      'Show file 3',
+      'Next slide',
+    ])
+    expect(row?.querySelector('img, video')).toBeNull()
+    expect(row?.querySelector('.absolute')).toBeNull()
+  })
+
+  it('moves with the arrow keys from a clip, and keeps the focus', async () => {
+    await renderWithRouter(<ItemDetail item={post} published />)
+    const clipButton = screen.getByRole('button', {
+      name: 'Pause Poster study',
+    })
+    clipButton.focus()
+    fireEvent.keyDown(clipButton, { key: 'ArrowRight' })
+    expect(current()).toEqual(['2 of 3'])
+    // The clip's slide is inert now, which would drop the focus.
+    const dot = screen.getByRole('button', { name: 'Show file 2' })
+    expect(document.activeElement).toBe(dot)
+    fireEvent.keyDown(dot, { key: 'ArrowLeft' })
     expect(current()).toEqual(['1 of 3'])
+  })
+
+  it('drags from a clip without pausing it', async () => {
+    await renderWithRouter(<ItemDetail item={post} published />)
+    show(theClip())
+    const clipButton = screen.getByRole('button', {
+      name: 'Pause Poster study',
+    })
+    fireEvent.mouseDown(clipButton, { button: 0, clientX: 300 })
+    // False when the carousel took the move as its own.
+    expect(fireEvent.mouseMove(document, { buttons: 1, clientX: 100 })).toBe(
+      false,
+    )
+    fireEvent.mouseUp(document, { clientX: 100 })
+    fireEvent.click(clipButton)
+    expect(theClip().paused).toBe(false)
   })
 
   it('loads the neighbors of the file on screen, and the rest when near', async () => {
@@ -199,7 +249,9 @@ describe('in the detail', () => {
     )
     show(theClip())
     expect(theClip().paused).toBe(true)
-    expect(theClip().controls).toBe(true)
+    expect(theClip().controls).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Play Poster study' }))
+    expect(theClip().paused).toBe(false)
     expect(screen.queryByRole('region', { name: 'Files' })).toBeNull()
   })
 
