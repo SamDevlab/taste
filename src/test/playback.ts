@@ -58,7 +58,7 @@ export function stubPlayback() {
   const times = new WeakMap<HTMLMediaElement, number>()
   const positions = new WeakMap<HTMLMediaElement, number>()
   const frames = new Map<number, [HTMLVideoElement, FrameCallback]>()
-  let held = { from: 0, length: Number.POSITIVE_INFINITY, until: 0 }
+  let held = { first: 0, from: 0, length: Number.POSITIVE_INFINITY, until: 0 }
   let frameId = 0
   let freezesLeft = 0
   const media = window.HTMLMediaElement.prototype
@@ -95,6 +95,7 @@ export function stubPlayback() {
     ) {
       return seeking.has(this)
     }),
+    vi.spyOn(media, 'duration', 'get').mockImplementation(() => held.length),
     vi.spyOn(media, 'currentTime', 'get').mockImplementation(function time(
       this: HTMLMediaElement,
     ) {
@@ -163,7 +164,7 @@ export function stubPlayback() {
       if (clip.paused || !loaded.has(clip) || frozen.has(clip)) {
         return false
       }
-      const mediaTime = positions.get(clip) ?? 0
+      const mediaTime = positions.get(clip) ?? held.first
       positions.set(clip, (mediaTime + FRAME) % held.length)
       if (mediaTime > held.from && mediaTime < held.until) {
         return false
@@ -180,9 +181,17 @@ export function stubPlayback() {
     freeze: (count: number) => {
       freezesLeft = count
     },
-    /** Makes clips `length` seconds long, with one picture in part of them. */
-    hold: (picture: { from: number; length: number; until: number }) => {
-      held = picture
+    /**
+     * Makes clips `length` seconds long, with one picture in part of them.
+     * `first` is the time of their first frame.
+     */
+    hold: (picture: {
+      first?: number
+      from: number
+      length: number
+      until: number
+    }) => {
+      held = { first: 0, ...picture }
     },
     /** Gives a clip its data. */
     load: (clip: HTMLVideoElement) =>

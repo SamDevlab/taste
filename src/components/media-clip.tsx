@@ -18,7 +18,16 @@ const CHECK_EVERY = 1000
 /** Checks in a row without a new frame before a clip is made to play again. */
 const STILL_CHECKS = 3
 
-/** Checks a clip has to play through for its past failures to be forgotten. */
+/** The same, for one that may only be holding a picture. */
+const HOLD_CHECKS = 10
+
+/** In seconds of the clip, how long one picture stays for its file to hold it. */
+const HELD_FOR = 2
+
+/**
+ * Checks a clip has to play through, past where it last froze, for its past
+ * failures to be forgotten.
+ */
 const STEADY_CHECKS = 10
 
 /**
@@ -36,7 +45,9 @@ const MAX_RETRIES = 2
  * Safari often stops drawing a clip told to play during a seek, though it says
  * it plays and its time moves on. So no seek runs when a clip is told to play,
  * and one that still freezes starts over, a few times in a row; then the clip
- * waits. One that stops twice at the same picture holds it, so it plays on.
+ * waits. Some files hold one picture for seconds, which looks the same until the
+ * next frame. So a clip that stops twice at the same time is given longer, and
+ * only a frame drawn after that picture proves that the file holds it.
  *
  * A clip the browser pauses plays again at once. If the browser keeps pausing
  * it, the clip waits, but is still told to play every few seconds.
@@ -64,12 +75,14 @@ function playInView(
   let gaveUp = false
   let freezes = 0
   let interruptions = 0
+  /** The time in the clip of the first frame drawn without a break since. */
+  let firstAt: number | null = null
   /** The time in the clip of the last frame drawn since it last started over. */
   let drawnAt = 0
   /** Where it last froze, until it plays past that. */
   let frozeAt = 0
-  /** Its file keeps one picture for long, so no new frames is no freeze. */
-  let holdsPicture = false
+  /** Times of the pictures its file holds, where no new frames is no freeze. */
+  const heldAt = new Set<number>()
   let steadyChecks = 0
   let stillChecks = 0
   let playAttempts = 0
@@ -116,6 +129,7 @@ function playInView(
 
   /** Takes the clip back to its start as new: no seek, no freeze, paused. */
   function startOver() {
+    firstAt = null
     drawnAt = 0
     video.src = url
     // It has that `src` already, so setting it may not load the clip again.
@@ -152,11 +166,6 @@ function playInView(
   }
 
   function recover() {
-    if (drawnAt > 0 && drawnAt === frozeAt) {
-      holdsPicture = true
-      stillChecks = 0
-      return
-    }
     frozeAt = drawnAt
     // Pausing and playing again would leave it frozen.
     startOver()
@@ -176,6 +185,8 @@ function playInView(
   /** Brings the clip to what it should be doing, with its retries back. */
   function update() {
     forgetFailures()
+    // The time may have moved on unseen: a jump to the next frame proves nothing.
+    firstAt = null
     stillChecks = 0
     if (!inView) {
       video.pause()
@@ -186,6 +197,16 @@ function playInView(
         waitForViewer()
       }
     }
+  }
+
+  /** A freeze on the first frame is the usual one, so that is never a hold. */
+  function isPastFirstFrame(time: number) {
+    return firstAt !== null && time > firstAt
+  }
+
+  function checksToFreeze() {
+    const mayHold = drawnAt === frozeAt && isPastFirstFrame(drawnAt)
+    return mayHold ? HOLD_CHECKS : STILL_CHECKS
   }
 
   function check() {
@@ -204,9 +225,9 @@ function playInView(
       stillChecks = 0
       return
     }
-    steadyChecks += 1
-    stillChecks += tellsFrames && !holdsPicture ? 1 : 0
-    if (stillChecks >= STILL_CHECKS) {
+    steadyChecks += frozeAt === 0 ? 1 : 0
+    stillChecks += tellsFrames && !heldAt.has(drawnAt) ? 1 : 0
+    if (stillChecks >= checksToFreeze()) {
       recover()
     } else if (steadyChecks >= STEADY_CHECKS) {
       forgetFailures()
@@ -214,9 +235,15 @@ function playInView(
   }
 
   function onFrame(_now: number, { mediaTime }: { mediaTime: number }) {
+    const previous = drawnAt
+    const looped = mediaTime < previous
+    const shownFor = mediaTime - previous + (looped ? video.duration : 0)
+    if (isPastFirstFrame(previous) && shownFor >= HELD_FOR) {
+      heldAt.add(previous)
+    }
+    firstAt ??= mediaTime
     drawnAt = mediaTime
-    if (mediaTime > frozeAt) {
-      // Its file moves on from there, so it holds no picture at that time.
+    if (mediaTime > frozeAt || looped) {
       frozeAt = 0
     }
     stillChecks = 0

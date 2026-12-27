@@ -52,6 +52,21 @@ async function renderInView(props: { label?: string } = LABELED) {
   show(theClip())
 }
 
+/** Returns what plays the clip until it draws its frame at a given time. */
+function followFrames() {
+  let drawnAt = -1
+  theClip().requestVideoFrameCallback(function follow(_now, { mediaTime }) {
+    drawnAt = mediaTime
+    theClip().requestVideoFrameCallback(follow)
+  })
+  return (time: number) => {
+    for (let step = 0; step < 60 && drawnAt !== time; step += 1) {
+      pass(0.25)
+    }
+    expect(drawnAt).toBe(time)
+  }
+}
+
 const starts = () =>
   vi.mocked(window.HTMLMediaElement.prototype.play).mock.calls.length
 
@@ -380,20 +395,90 @@ it('does not start over forever when it moves for long before the picture it hol
   expect(theClip().paused).toBe(false)
 })
 
+it.each([
+  { length: 9, until: 5.5 },
+  { length: 10.25, until: 5.5 },
+  { length: 11.5, until: 5.5 },
+  { length: 12.75, until: 5.5 },
+  // Its last picture: the next frame comes after a loop.
+  { length: 9, until: 9 },
+])(
+  'starts over once at most in 10 minutes for a picture held from 3 to $until s of $length',
+  async ({ length, until }) => {
+    hold({ from: 3, length, until })
+    await renderInView()
+    pass(600)
+    expect(starts()).toBeLessThanOrEqual(2)
+    expect(theClip().paused).toBe(false)
+    expect(playIcon()).toBeNull()
+  },
+)
+
+it.each([
+  { first: 0.067, time: 0.067 },
+  { first: 0, time: 3 },
+  // Plays for long enough each time to forget its failures.
+  { first: 0, time: 12 },
+])(
+  'shows the play icon when it starts at $first s and always freezes at $time',
+  async ({ first, time }) => {
+    const never = Number.POSITIVE_INFINITY
+    hold({ first, from: time, length: never, until: never })
+    await renderInView()
+    pass(90)
+    expect(starts()).toBe(3)
+    expect(theClip().paused).toBe(true)
+    expect(playIcon()).toBeTruthy()
+  },
+)
+
+it('still recovers from a freeze elsewhere in a clip that holds a picture', async () => {
+  hold({ from: 3, length: 12, until: 9 })
+  await renderInView()
+  pass(60)
+  expect(starts()).toBe(2)
+  followFrames()(1)
+  freeze(1)
+  theClip().play()
+  pass(5)
+  expect(starts()).toBe(4)
+  expect(draw(theClip())).toBe(true)
+  freeze(Number.POSITIVE_INFINITY)
+  theClip().play()
+  pass(30)
+  expect(theClip().paused).toBe(true)
+  expect(playIcon()).toBeTruthy()
+})
+
+it('does not start over when it comes back into view at a picture it holds', async () => {
+  hold({ from: 3, length: 12, until: 9 })
+  await renderInView()
+  pass(60)
+  followFrames()(3)
+  show(theClip(), false)
+  show(theClip())
+  const before = starts()
+  pass(20)
+  expect(starts()).toBe(before)
+})
+
+it('takes no jump while the page was hidden for a held picture', async () => {
+  await renderInView()
+  pass(3)
+  const showPage = hidePage()
+  // The clip moves on, but browsers tell of no frames.
+  hold({ from: 2.75, length: Number.POSITIVE_INFINITY, until: 6 })
+  pass(3.25)
+  showPage()
+  hold({ from: 2.75, length: 12, until: Number.POSITIVE_INFINITY })
+  pass(60)
+  expect(playIcon()).toBeTruthy()
+})
+
 it('recovers again from a freeze at the same time, once it played past it', async () => {
   hold({ from: 0, length: 6, until: 0 })
   await renderInView()
-  let drawnAt = 0
-  theClip().requestVideoFrameCallback(function follow(_now, { mediaTime }) {
-    drawnAt = mediaTime
-    theClip().requestVideoFrameCallback(follow)
-  })
-  function playTo(time: number) {
-    for (let step = 0; step < 30 && drawnAt !== time; step += 1) {
-      pass(0.25)
-    }
-    expect(drawnAt).toBe(time)
-  }
+  const playTo = followFrames()
   for (const freezes of [1, 2]) {
     playTo(3)
     freeze(1)
