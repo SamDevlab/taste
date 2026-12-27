@@ -380,6 +380,34 @@ it('does not start over forever when it moves for long before the picture it hol
   expect(theClip().paused).toBe(false)
 })
 
+it('recovers again from a freeze at the same time, once it played past it', async () => {
+  hold({ from: 0, length: 6, until: 0 })
+  await renderInView()
+  let drawnAt = 0
+  theClip().requestVideoFrameCallback(function follow(_now, { mediaTime }) {
+    drawnAt = mediaTime
+    theClip().requestVideoFrameCallback(follow)
+  })
+  function playTo(time: number) {
+    for (let step = 0; step < 30 && drawnAt !== time; step += 1) {
+      pass(0.25)
+    }
+    expect(drawnAt).toBe(time)
+  }
+  for (const freezes of [1, 2]) {
+    playTo(3)
+    freeze(1)
+    theClip().play()
+    const before = starts()
+    pass(5)
+    expect(starts(), `freeze ${freezes}`).toBe(before + 1)
+    expect(draw(theClip())).toBe(true)
+    // Past the freeze, so the next round comes after a loop.
+    playTo(5)
+  }
+  expect(playIcon()).toBeNull()
+})
+
 it('shows the play icon when it freezes at a different time after each fresh start', async () => {
   await renderInView()
   for (const seconds of [1, 2, 3]) {
@@ -525,6 +553,27 @@ it('does not insist where the browser refuses to play it', async () => {
   pass(30)
   expect(starts()).toBe(1)
   expect(playIcon()).toBeTruthy()
+})
+
+it('plays on when an earlier start is refused after the viewer started it', async () => {
+  let refuse: (reason: DOMException) => void = () => undefined
+  const refused = new Promise<void>((_resolve, reject) => {
+    refuse = reject
+  })
+  vi.mocked(window.HTMLMediaElement.prototype.play).mockReturnValueOnce(refused)
+  await render()
+  show(theClip())
+  fireEvent.click(toggle('Pause'))
+  fireEvent.click(toggle('Play'))
+  await act(async () => {
+    refuse(new DOMException('Low power mode', 'NotAllowedError'))
+    await refused.catch(() => undefined)
+  })
+  expect(theClip().paused).toBe(false)
+  expect(playIcon()).toBeNull()
+  // Nor does it count as refused when the browser pauses it later.
+  act(() => theClip().pause())
+  expect(theClip().paused).toBe(false)
 })
 
 it('stays paused in the background once the viewer pauses it', async () => {

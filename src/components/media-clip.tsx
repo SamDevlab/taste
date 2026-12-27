@@ -66,12 +66,13 @@ function playInView(
   let interruptions = 0
   /** The time in the clip of the last frame drawn since it last started over. */
   let drawnAt = 0
-  /** Where it last froze. */
+  /** Where it last froze, until it plays past that. */
   let frozeAt = 0
   /** Its file keeps one picture for long, so no new frames is no freeze. */
   let holdsPicture = false
   let steadyChecks = 0
   let stillChecks = 0
+  let playAttempts = 0
   let frameRequest = 0
   let timer = 0
 
@@ -124,6 +125,8 @@ function playInView(
   }
 
   async function play() {
+    playAttempts += 1
+    const attempt = playAttempts
     gaveUp = false
     steadyChecks = 0
     stillChecks = 0
@@ -136,8 +139,13 @@ function playInView(
       await video.play()
     } catch (error) {
       // Phones refuse in low power mode. Leaving mid-load aborts it too, but
-      // then there is nothing to show.
-      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+      // then there is nothing to show. A refusal may also come late, once a
+      // newer attempt, such as the viewer's tap, already plays.
+      if (
+        attempt === playAttempts &&
+        error instanceof DOMException &&
+        error.name === 'NotAllowedError'
+      ) {
         giveUp()
       }
     }
@@ -207,6 +215,10 @@ function playInView(
 
   function onFrame(_now: number, { mediaTime }: { mediaTime: number }) {
     drawnAt = mediaTime
+    if (mediaTime > frozeAt) {
+      // Its file moves on from there, so it holds no picture at that time.
+      frozeAt = 0
+    }
     stillChecks = 0
     frameRequest = video.requestVideoFrameCallback(onFrame)
   }
