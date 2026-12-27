@@ -23,11 +23,12 @@ const playIcon = () => document.querySelector('svg')
 
 let draw: ReturnType<typeof stubPlayback>['draw']
 let freeze: ReturnType<typeof stubPlayback>['freeze']
+let hold: ReturnType<typeof stubPlayback>['hold']
 let load: ReturnType<typeof stubPlayback>['load']
 let seeked: ReturnType<typeof stubPlayback>['seeked']
 let show: ReturnType<typeof stubPlayback>['show']
 beforeEach(() => {
-  ;({ draw, freeze, load, seeked, show } = stubPlayback())
+  ;({ draw, freeze, hold, load, seeked, show } = stubPlayback())
 })
 
 /** Lets time pass for the clip; `loads: false` keeps it without data. */
@@ -246,6 +247,8 @@ it('shows its first frame where the browser refuses to play it, until a tap', as
   show(theClip())
   await act(() => Promise.resolve())
   expect(theClip().preload).toBe('metadata')
+  load(theClip())
+  expect(theClip().currentTime).toBe(0.001)
   expect(playIcon()).toBeTruthy()
   fireEvent.click(toggle('Play'))
   expect(theClip().paused).toBe(false)
@@ -345,6 +348,7 @@ it('takes no pause event of its own fresh start for one of the browser', async (
   // The first start and two retries: that event used up none of them.
   expect(tries).toBe(3)
   fireEvent.pause(theClip())
+  pass(20)
   expect(starts()).toBe(tries)
   expect(playIcon()).toBeTruthy()
 })
@@ -357,6 +361,36 @@ it('recovers from a freeze in the middle too, without a label', async () => {
   theClip().play()
   pass(5)
   expect(draw(theClip())).toBe(true)
+})
+
+it('plays through a picture its file holds, after one fresh start', async () => {
+  hold({ from: 3, length: 12, until: 9 })
+  await renderInView()
+  pass(60)
+  expect(starts()).toBe(2)
+  expect(theClip().paused).toBe(false)
+  expect(playIcon()).toBeNull()
+})
+
+it('does not start over forever when it moves for long before the picture it holds', async () => {
+  hold({ from: 12, length: 20, until: 18 })
+  await renderInView()
+  pass(120)
+  expect(starts()).toBe(2)
+  expect(theClip().paused).toBe(false)
+})
+
+it('shows the play icon when it freezes at a different time after each fresh start', async () => {
+  await renderInView()
+  for (const seconds of [1, 2, 3]) {
+    expect(playIcon()).toBeNull()
+    pass(seconds)
+    freeze(1)
+    theClip().play()
+    pass(2)
+  }
+  expect(theClip().paused).toBe(true)
+  expect(playIcon()).toBeTruthy()
 })
 
 it('shows the play icon when it cannot recover, and plays on a tap', async () => {
@@ -452,6 +486,45 @@ it('does not fight a browser that keeps pausing it, and plays on a tap', async (
   fireEvent.click(toggle('Play'))
   expect(theClip().paused).toBe(false)
   expect(playIcon()).toBeNull()
+})
+
+it('plays again on its own once a browser that kept pausing it stops', async () => {
+  await renderInView({})
+  const interrupt = () => act(() => theClip().pause())
+  theClip().addEventListener('play', interrupt)
+  interrupt()
+  expect(theClip().paused).toBe(true)
+  const tries = starts()
+  pass(30)
+  expect(theClip().paused).toBe(true)
+  // Every few seconds, not in a fight.
+  expect(starts() - tries).toBeLessThanOrEqual(10)
+  theClip().removeEventListener('play', interrupt)
+  pass(5)
+  expect(theClip().paused).toBe(false)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('still recovers from a freeze right after the browser kept pausing it', async () => {
+  await renderInView({})
+  for (let time = 0; time < 5; time += 1) {
+    act(() => theClip().pause())
+  }
+  freeze(1)
+  pass(10)
+  expect(theClip().paused).toBe(false)
+  expect(draw(theClip())).toBe(true)
+})
+
+it('does not insist where the browser refuses to play it', async () => {
+  vi.mocked(window.HTMLMediaElement.prototype.play).mockRejectedValueOnce(
+    new DOMException('Low power mode', 'NotAllowedError'),
+  )
+  await renderInView()
+  await act(() => Promise.resolve())
+  pass(30)
+  expect(starts()).toBe(1)
+  expect(playIcon()).toBeTruthy()
 })
 
 it('stays paused in the background once the viewer pauses it', async () => {

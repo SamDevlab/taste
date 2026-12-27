@@ -4,6 +4,11 @@ import { onTestFinished, vi } from 'vitest'
 /** `HTMLMediaElement.HAVE_ENOUGH_DATA`. */
 const LOADED = 4
 
+/** In seconds, the time in a clip between one frame and the next. */
+const FRAME = 0.25
+
+type FrameCallback = (now: number, frame: { mediaTime: number }) => void
+
 /**
  * Gives jsdom what it lacks to play clips, until the test ends: a `<video>`
  * that plays, pauses, seeks and draws frames, and an `IntersectionObserver`
@@ -51,14 +56,16 @@ export function stubPlayback() {
   const seeking = new WeakSet<HTMLMediaElement>()
   const frozen = new WeakSet<HTMLMediaElement>()
   const times = new WeakMap<HTMLMediaElement, number>()
-  const frames = new Map<number, [HTMLVideoElement, () => void]>()
+  const positions = new WeakMap<HTMLMediaElement, number>()
+  const frames = new Map<number, [HTMLVideoElement, FrameCallback]>()
+  let held = { from: 0, length: Number.POSITIVE_INFINITY, until: 0 }
   let frameId = 0
   let freezesLeft = 0
   const media = window.HTMLMediaElement.prototype
   const setSrc = Object.getOwnPropertyDescriptor(media, 'src')?.set
   Object.assign(window.HTMLVideoElement.prototype, {
     cancelVideoFrameCallback: (id: number) => frames.delete(id),
-    requestVideoFrameCallback(this: HTMLVideoElement, callback: () => void) {
+    requestVideoFrameCallback(this: HTMLVideoElement, callback: FrameCallback) {
       frameId += 1
       frames.set(frameId, [this, callback])
       return frameId
@@ -70,6 +77,7 @@ export function stubPlayback() {
       state.delete(clip)
     }
     times.delete(clip)
+    positions.delete(clip)
   }
   const spies = [
     vi.spyOn(media, 'paused', 'get').mockImplementation(function paused(
@@ -150,15 +158,20 @@ export function stubPlayback() {
     }
   })
   return {
-    /** Draws a clip's next frame, if it has one to draw. */
+    /** Moves a clip on by a frame, and draws it if there is one to draw. */
     draw: (clip: HTMLVideoElement) => {
       if (clip.paused || !loaded.has(clip) || frozen.has(clip)) {
+        return false
+      }
+      const mediaTime = positions.get(clip) ?? 0
+      positions.set(clip, (mediaTime + FRAME) % held.length)
+      if (mediaTime > held.from && mediaTime < held.until) {
         return false
       }
       for (const [id, [video, callback]] of [...frames]) {
         if (video === clip) {
           frames.delete(id)
-          callback()
+          callback(0, { mediaTime })
         }
       }
       return true
@@ -166,6 +179,10 @@ export function stubPlayback() {
     /** Freezes clips the next `count` times they are told to play. */
     freeze: (count: number) => {
       freezesLeft = count
+    },
+    /** Makes clips `length` seconds long, with one picture in part of them. */
+    hold: (picture: { from: number; length: number; until: number }) => {
+      held = picture
     },
     /** Gives a clip its data. */
     load: (clip: HTMLVideoElement) =>

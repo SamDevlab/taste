@@ -15,13 +15,16 @@ const FIRST_FRAME = 0.001
 /** In milliseconds, how often a clip in view is checked for new frames. */
 const CHECK_EVERY = 1000
 
-/** Checks in a row without a new frame that make a clip frozen. */
-const FROZEN_CHECKS = 3
+/** Checks in a row without a new frame before a clip is made to play again. */
+const STILL_CHECKS = 3
 
 /** Checks a clip has to play through for its past failures to be forgotten. */
 const STEADY_CHECKS = 10
 
-/** How many times in a row a clip is made to play again on its own. */
+/**
+ * How many times in a row a frozen clip starts over, and one the browser pauses
+ * plays again at once.
+ */
 const MAX_RETRIES = 2
 
 /**
@@ -32,8 +35,11 @@ const MAX_RETRIES = 2
  *
  * Safari often stops drawing a clip told to play during a seek, though it says
  * it plays and its time moves on. So no seek runs when a clip is told to play,
- * and one that still freezes starts over. So does playing after a pause nobody
- * asked for. Both are tried a few times in a row; then the clip waits.
+ * and one that still freezes starts over, a few times in a row; then the clip
+ * waits. One that stops twice at the same picture holds it, so it plays on.
+ *
+ * A clip the browser pauses plays again at once. If the browser keeps pausing
+ * it, the clip waits, but is still told to play every few seconds.
  *
  * `onWaiting` tells whether the clip is waiting for the viewer to play it: it
  * can't play on its own, or they paused it. One that is about to play, or out
@@ -54,7 +60,16 @@ function playInView(
   let waiting = false
   /** What the viewer last asked for. To play lasts until it leaves the view. */
   let asked: 'pause' | 'play' | null = null
-  let retries = 0
+  /** Whether only the viewer, or a new visit, can make it play again. */
+  let gaveUp = false
+  let freezes = 0
+  let interruptions = 0
+  /** The time in the clip of the last frame drawn since it last started over. */
+  let drawnAt = 0
+  /** Where it last froze. */
+  let frozeAt = 0
+  /** Its file keeps one picture for long, so no new frames is no freeze. */
+  let holdsPicture = false
   let steadyChecks = 0
   let stillChecks = 0
   let frameRequest = 0
@@ -93,8 +108,14 @@ function playInView(
     showFirstFrame()
   }
 
+  function giveUp() {
+    gaveUp = true
+    waitForViewer()
+  }
+
   /** Takes the clip back to its start as new: no seek, no freeze, paused. */
   function startOver() {
+    drawnAt = 0
     video.src = url
     // It has that `src` already, so setting it may not load the clip again.
     video.load()
@@ -103,6 +124,9 @@ function playInView(
   }
 
   async function play() {
+    gaveUp = false
+    steadyChecks = 0
+    stillChecks = 0
     if (video.seeking) {
       // Waiting for the seek to end would lose the viewer's tap, without which
       // the browser may refuse to play.
@@ -114,25 +138,36 @@ function playInView(
       // Phones refuse in low power mode. Leaving mid-load aborts it too, but
       // then there is nothing to show.
       if (error instanceof DOMException && error.name === 'NotAllowedError') {
-        waitForViewer()
+        giveUp()
       }
     }
   }
 
-  function retry() {
-    steadyChecks = 0
-    stillChecks = 0
-    if (retries < MAX_RETRIES) {
-      retries += 1
+  function recover() {
+    if (drawnAt > 0 && drawnAt === frozeAt) {
+      holdsPicture = true
+      stillChecks = 0
+      return
+    }
+    frozeAt = drawnAt
+    // Pausing and playing again would leave it frozen.
+    startOver()
+    if (freezes < MAX_RETRIES) {
+      freezes += 1
       play()
     } else {
-      waitForViewer()
+      giveUp()
     }
+  }
+
+  function forgetFailures() {
+    freezes = 0
+    interruptions = 0
   }
 
   /** Brings the clip to what it should be doing, with its retries back. */
   function update() {
-    retries = 0
+    forgetFailures()
     stillChecks = 0
     if (!inView) {
       video.pause()
@@ -146,26 +181,32 @@ function playInView(
   }
 
   function check() {
+    if (video.paused) {
+      stillChecks += 1
+      // The browser paused it, and may let it play by now.
+      if (stillChecks >= STILL_CHECKS && shouldPlay() && !gaveUp) {
+        play()
+      }
+      return
+    }
     if (
       document.hidden ||
-      video.paused ||
       video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
     ) {
       stillChecks = 0
       return
     }
     steadyChecks += 1
-    stillChecks += tellsFrames ? 1 : 0
-    if (stillChecks >= FROZEN_CHECKS) {
-      // Pausing and playing again would leave it frozen.
-      startOver()
-      retry()
+    stillChecks += tellsFrames && !holdsPicture ? 1 : 0
+    if (stillChecks >= STILL_CHECKS) {
+      recover()
     } else if (steadyChecks >= STEADY_CHECKS) {
-      retries = 0
+      forgetFailures()
     }
   }
 
-  function onFrame() {
+  function onFrame(_now: number, { mediaTime }: { mediaTime: number }) {
+    drawnAt = mediaTime
     stillChecks = 0
     frameRequest = video.requestVideoFrameCallback(onFrame)
   }
@@ -183,8 +224,15 @@ function playInView(
 
   function onPause() {
     // Nobody asked for this one: browsers pause clips on their own too.
-    if (video.paused && shouldPlay()) {
-      retry()
+    if (!(video.paused && shouldPlay()) || gaveUp) {
+      return
+    }
+    if (interruptions < MAX_RETRIES) {
+      interruptions += 1
+      play()
+    } else {
+      stillChecks = 0
+      waitForViewer()
     }
   }
 
@@ -198,7 +246,7 @@ function playInView(
   function toggle() {
     if (waiting) {
       asked = 'play'
-      retries = 0
+      forgetFailures()
       play()
     } else {
       asked = 'pause'
