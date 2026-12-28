@@ -107,7 +107,7 @@ function storeSaves() {
   vi.mocked(saveItemEdits).mockImplementation(options => {
     editor = { ...editor, ...editItemSchema.parse(options?.data) }
     item = { ...item, title: editor.title }
-    return Promise.resolve()
+    return Promise.resolve(null)
   })
 }
 async function open(signedIn = true, url = '/items/item') {
@@ -486,11 +486,10 @@ it('resets field values and validation when editing is cancelled', async () => {
 })
 it('uses form submission state to disable controls and prevent duplicate saves', async () => {
   let finish: (() => void) | undefined
-  vi.mocked(saveItemEdits).mockImplementation(
-    () =>
-      new Promise<void>(resolve => {
-        finish = resolve
-      }),
+  vi.mocked(saveItemEdits).mockImplementation(() =>
+    new Promise<void>(resolve => {
+      finish = resolve
+    }).then(() => null),
   )
   await open()
   fireEvent.click(screen.getByRole('button', { name: 'Edit item' }))

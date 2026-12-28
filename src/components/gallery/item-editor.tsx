@@ -26,8 +26,10 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { FieldSet } from '@/components/ui/field'
+import { useOwner } from '@/lib/auth/use-owner'
 import type { ItemEditorData } from '@/lib/items/edit-input'
-import { editItemSchema } from '@/lib/items/edit-input'
+import { editItemSchema, editorValues } from '@/lib/items/edit-input'
+import type { ItemView } from '@/lib/items/item-view'
 import {
   changeItemVisibility,
   permanentlyDeleteItem,
@@ -123,11 +125,28 @@ export function ItemEditor({
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const queryClient = useQueryClient()
+  const owner = useOwner()
   const mutationKey = ['owner', 'item-actions', initial.id] as const
   const { status, ...defaultValues } = initial
   const save = useMutation({
     mutationKey,
-    mutationFn: (value: typeof defaultValues) => saveItemEdits({ data: value }),
+    mutationFn: async (value: typeof defaultValues) => {
+      const item = await saveItemEdits({ data: value })
+      if (item && owner) {
+        const queryKey = ['owner', owner.email, 'item', initial.id]
+        await queryClient.cancelQueries({ exact: true, queryKey })
+        queryClient.setQueryData<ItemView | null>(queryKey, previous =>
+          previous
+            ? {
+                ...previous,
+                editor: editorValues(item),
+                item,
+                published: item.status === 'published',
+              }
+            : previous,
+        )
+      }
+    },
     onSuccess: async () => {
       setEditing(false)
       toast.success('Item updated.')

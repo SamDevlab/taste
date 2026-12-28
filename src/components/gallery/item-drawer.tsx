@@ -51,7 +51,7 @@ export function ItemDrawer({
   })
   let title = 'Loading…'
   let body = <DrawerMessage>Loading…</DrawerMessage>
-  if (isError) {
+  if (isError && !view) {
     title = 'Could not load the item'
     body = <DrawerMessage>Please try again.</DrawerMessage>
   } else if (view) {

@@ -24,9 +24,7 @@ export const getOwnerTags = createServerFn({ method: 'GET' })
 export const saveItemEdits = createServerFn({ method: 'POST' })
   .middleware([requireOwner])
   .validator((input: unknown) => editItemSchema.parse(input))
-  .handler(async ({ data: { id, ...changes } }) => {
-    await store().update(id, changes)
-  })
+  .handler(({ data: { id, ...changes } }) => store().update(id, changes))
 
 export const changeItemVisibility = createServerFn({ method: 'POST' })
   .middleware([requireOwner])

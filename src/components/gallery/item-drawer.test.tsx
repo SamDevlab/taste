@@ -263,7 +263,7 @@ it('lets the owner edit and save inside the drawer', async () => {
   vi.mocked(saveItemEdits).mockImplementation(options => {
     const data = editItemSchema.parse(options?.data)
     items.a = { ...note('a', 'Alpha'), title: data.title }
-    return Promise.resolve()
+    return Promise.resolve(ownerItemFor(items.a, { status: 'published' }))
   })
   await openApp({ signedIn: true })
   fireEvent.click(screen.getByRole('link', { name: 'Alpha' }))
@@ -440,6 +440,7 @@ it.each(['success', 'failure'] as const)(
     vi.mocked(saveItemEdits).mockImplementation(async () => {
       await request.promise
       items.a = { ...note('a', 'Alpha'), title: 'Updated' }
+      return ownerItemFor(items.a, { status: 'published' })
     })
     const { router } = await openBrowserApp()
     fireEvent.click(screen.getByRole('link', { name: 'Alpha' }))
@@ -796,4 +797,48 @@ describe('item page head', () => {
     const { router } = await openApp({ signedIn: true, url: '/items/a' })
     expect(headTags(router)).toEqual({ title: 'Alpha · Taste' })
   })
+})
+
+it('keeps the edit form and draft when a background refresh fails', async () => {
+  const { router } = await openApp({ signedIn: true })
+  fireEvent.click(screen.getByRole('link', { name: 'Alpha' }))
+  const dialog = await drawer('Alpha')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Edit item' }))
+  fireEvent.change(within(dialog).getByLabelText('Title'), {
+    target: { value: 'Unsaved draft' },
+  })
+  vi.mocked(getOwnerItem).mockRejectedValue(new Error('Offline'))
+  await act(async () => {
+    await router.options.context.queryClient.refetchQueries({
+      exact: true,
+      queryKey: ['owner', owner.email, 'item', 'a'],
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  expect(
+    elementOf(HTMLInputElement, within(dialog).getByLabelText('Title')).value,
+  ).toBe('Unsaved draft')
+  expect(screen.queryByText('Could not load the item')).toBeNull()
+})
+
+it('keeps saved values when the post-save refresh fails', async () => {
+  vi.mocked(saveItemEdits).mockImplementation(() => {
+    vi.mocked(getOwnerItem).mockRejectedValue(new Error('Offline'))
+    return Promise.resolve(
+      ownerItemFor(
+        { ...note('a', 'Alpha'), title: 'Saved title' },
+        { status: 'published' },
+      ),
+    )
+  })
+  await openApp({ signedIn: true })
+  fireEvent.click(screen.getByRole('link', { name: 'Alpha' }))
+  const dialog = await drawer('Alpha')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Edit item' }))
+  fireEvent.change(within(dialog).getByLabelText('Title'), {
+    target: { value: 'Saved title' },
+  })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }))
+  expect(await drawer('Saved title')).toBeTruthy()
+  expect(vi.mocked(getOwnerItem).mock.calls.length).toBeGreaterThanOrEqual(2)
 })
